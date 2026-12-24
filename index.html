@@ -1,1 +1,120 @@
-OB-GYN Undergrad – coming soon
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OB-GYN Undergrad – connection test</title>
+<style>
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: #fff; color: #292421; font: 17px/1.5 Sarabun, Thonburi, "Leelawadee UI", system-ui, sans-serif; }
+  header { background: #CB668D; color: #fff; padding: 14px 16px; }
+  h1 { font-size: 1.3rem; margin: 0; }
+  main { max-width: 560px; margin: 0 auto; padding: 16px; }
+  ol { list-style: none; margin: 0 0 16px; padding: 0; }
+  li { padding: 10px 12px; margin-bottom: 8px; background: #F7E7EE; border-radius: 2px; overflow-wrap: anywhere; }
+  li b { display: block; }
+  li.ok { background: #E3F1E1; color: #2F6B3A; }
+  li.bad { background: #F9DCD9; color: #8E2323; }
+  .btn { display: block; width: 100%; min-height: 50px; padding: 11px; border: 0; border-radius: 4px; background: #AA4B6E; color: #fff; font: inherit; font-weight: 600; text-align: center; text-decoration: none; }
+  .btn:disabled { opacity: .5; }
+</style>
+</head>
+<body>
+<header><h1>Connection test</h1></header>
+<main>
+  <p>Nothing is saved. When all lines have a result, take a screenshot.</p>
+  <ol>
+    <li id="t1"><b>1. Opened in LINE</b><span>Checking…</span></li>
+    <li id="t2"><b>2. LINE account</b><span>Waiting</span></li>
+    <li id="t3"><b>3. Google Sheet system reached</b><span>Waiting</span></li>
+    <li id="t4"><b>4. LINE account confirmed</b><span>Waiting</span></li>
+    <li id="t5"><b>5. Location</b><span>Waiting</span></li>
+    <li id="t6"><b>6. QR code type</b><span>Waiting</span></li>
+  </ol>
+  <button id="go" class="btn" disabled>Start test</button>
+  <a id="open" class="btn" hidden>Open in LINE</a>
+</main>
+<script src="config.js"></script>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<script>
+const LIFF_ID = '2013407839-163n7VGG'; // Published
+const $ = (id) => document.getElementById(id);
+function set(n, ok, text) {
+  const li = $('t' + n);
+  li.className = ok === null ? '' : ok ? 'ok' : 'bad';
+  li.querySelector('span').textContent = (ok === null ? '' : ok ? '✓ ' : '✗ ') + text;
+}
+
+async function server(data) {
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), 30000);
+  try {
+    // Sent as plain text on purpose: Apps Script cannot answer the browser's check for other types
+    const res = await fetch(WEB_APP_URL, { method: 'POST', body: JSON.stringify(data), signal: stop.signal });
+    return JSON.parse(await res.text());
+  } finally { clearTimeout(timer); }
+}
+
+function locate() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error('Not available here'));
+    navigator.geolocation.getCurrentPosition(resolve,
+      (e) => reject(new Error(['', 'Permission refused', 'Position not found', 'Took too long'][e.code] || 'Failed')),
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+  });
+}
+
+async function start() {
+  try {
+    if (!window.liff) throw new Error('The LINE file did not load');
+    await liff.init({ liffId: LIFF_ID });
+  } catch (e) { return set(1, false, 'LINE could not start: ' + e.message); }
+  // Read only after liff.init: LINE restores the end of the link at that point
+  const a = new URLSearchParams(location.search).get('a');
+  set(6, a === 'in' || a === 'out' ? true : null, a === 'in' ? 'Check-in link' : a === 'out' ? 'Check-out link' : 'None (plain link)');
+  if (!liff.isInClient()) {
+    set(1, false, 'Opened in a browser, not in LINE');
+    $('go').hidden = true;
+    $('open').href = 'https://miniapp.line.me/' + LIFF_ID + (a ? '?a=' + encodeURIComponent(a) : '');
+    $('open').hidden = false;
+    return;
+  }
+  set(1, true, 'Yes (' + liff.getOS() + ', LINE ' + liff.getLineVersion() + ')');
+  $('go').disabled = false;
+}
+
+async function run() {
+  $('go').disabled = true;
+  [2, 3, 4, 5].forEach((n) => set(n, null, 'Checking…'));
+  const token = liff.getIDToken();
+  if (token) {
+    const left = Math.round((liff.getDecodedIDToken().exp * 1000 - Date.now()) / 60000);
+    set(2, left > 0, left > 0 ? 'Received, valid for ' + left + ' min' : 'Received, but expired');
+  } else set(2, false, 'Not received. Tick "openid" under Scopes in LINE Developers.');
+
+  await Promise.all([(async () => {
+    if (typeof WEB_APP_URL === 'undefined' || !/^https:\/\/script\.google\.com\/.+\/exec$/.test(WEB_APP_URL)) {
+      set(3, false, 'The Web app URL in config.js is missing or wrong'); return set(4, false, 'Not checked');
+    }
+    const t = Date.now();
+    try {
+      const r = await server({ fn: 'trial', idToken: token });
+      if (!r.ok) { set(3, false, r.msg); return set(4, false, 'Not checked'); }
+      set(3, true, 'Yes, in ' + ((Date.now() - t) / 1000).toFixed(1) + ' seconds');
+      set(4, r.line, r.line ? 'Yes' : 'LINE said: ' + (r.why || 'not valid'));
+    } catch (e) {
+      set(3, false, e.name === 'AbortError' ? 'No answer after 30 seconds' : 'Blocked or no connection: ' + e.message);
+      set(4, false, 'Not checked');
+    }
+  })(), locate().then(
+    (p) => set(5, true, 'Found, accurate to about ' + Math.round(p.coords.accuracy) + ' m'),
+    (e) => set(5, false, e.message))]);
+  $('go').textContent = 'Test again';
+  $('go').disabled = false;
+}
+$('go').onclick = run;
+start();
+</script>
+</body>
+</html>
