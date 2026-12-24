@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Check-in</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header><div class="in"><h1 id="title">Check-in</h1>
+  <div class="size"><button id="smaller" type="button" aria-label="Smaller text">A−</button><button id="larger" type="button" aria-label="Larger text">A+</button></div></div></header>
+<main class="in">
+  <div id="test" class="note warn" hidden>TEST MODE: location is not checked.</div>
+  <div id="view" aria-live="polite"><p class="muted" style="text-align:center;padding:32px 0">Loading…</p></div>
+</main>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<script src="../config.js"></script>
+<script src="../common.js"></script>
+<script>
+let MODE = ''; // 'in' | 'out' | 'eval' | '' (help and registration)
+const NAME = 'obgyn_line_name'; // shown at the top; also tells the page that this phone has registered before
+const getName = () => { try { return localStorage.getItem(NAME); } catch (e) { return null; } };
+const putName = (v) => { try { v ? localStorage.setItem(NAME, v) : localStorage.removeItem(NAME); } catch (e) {} };
+
+const PAPER = 'Still not working? Sign the paper sheet with your time. The admin will enter it later.';
+const NET = 'No connection to the system.';
+function problem(text, retry, paper, detail) {
+  show('<div class="note err"><b>' + esc(text) + '</b></div>' + (paper ? '<p>' + PAPER + '</p>' : '') +
+       (retry ? '<button id="retry" class="btn">Try again</button>' : '') + (detail ? '<p class="muted" style="margin-top:14px">' + esc(detail) + '</p>' : ''));
+  if (retry) $('retry').onclick = retry;
+}
+const netProblem = (e, retry, paper) => problem(NET, retry, paper, 'Details for the admin: ' + (e && e.message || e));
+function handleFail(res, retry, locError) {
+  if (res && res.msg === 'NOTREG') { putName(''); return registerView(); }
+  if (res && res.msg === 'NOLOC') return locationHelp(locError, retry);
+  problem((res && res.msg) || 'Something went wrong.', retry, true);
+}
+const today = () => dayBar(bangkokToday(), true);
+const who = () => getName() ? '<div class="who">' + esc(getName()) + '</div>' : '';
+
+// ── Location ──
+// Never fails here: without a position the server decides (it is not needed in test mode)
+function locate() {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) return resolve({ err: 1 });
+    const timer = setTimeout(() => resolve({ err: 3 }), 25000); // some phones never answer if LINE itself has no permission
+    const end = (v) => { clearTimeout(timer); resolve(v); };
+    navigator.geolocation.getCurrentPosition(p => end({ lat: p.coords.latitude, lng: p.coords.longitude }), e => end({ err: e.code }),
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+  });
+}
+function locationHelp(err, retry) {
+  const os = liff.getOS();
+  const ios = '<li>Open your phone\'s <b>Settings → Apps → LINE → Location</b> (older iPhones: Settings → LINE → Location).</li><li>Choose <b>While Using the App</b> and turn on <b>Precise Location</b>.</li>';
+  const android = '<li>Turn on Location on your phone.</li><li>Open <b>Settings → Apps → LINE → Permissions → Location</b>.</li><li>Choose <b>Allow only while using the app</b>.</li>';
+  show('<div class="note err"><b>' + (err === 1 ? 'LINE is not allowed to see your location.' : 'Could not get your location.') + '</b></div>' +
+    (err === 1 ? '' : '<p>Move near a window and try again. If it still fails, check this:</p>') +
+    '<ol class="steps">' + (os === 'android' ? android : ios) + '<li>Come back here and tap Try again. If nothing changes, close LINE fully and scan again.</li></ol>' +
+    '<button id="retry" class="btn">Try again</button><p style="margin-top:14px">' + PAPER + '</p>');
+  $('retry').onclick = retry;
+}
+
+// ── Instructions ──
+const GUIDE =
+  '<h3>Every class</h3><ol class="steps">' +
+  '<li><b>Arrive:</b> scan the <b>check-in</b> QR code on the table, then tap Check in. If you are late, check in as soon as you arrive.</li>' +
+  '<li><b>Leave:</b> scan the <b>check-out</b> QR code on the table and fill in the evaluation right away. You are checked out only when you see "Checked out".</li>' +
+  '<li>You need both to be counted as present. Check-out opens some time after check-in; the page tells you when.</li></ol>' +
+  '<p>Scan the code every time. Do not save the link.</p>' +
+  '<h3>One LINE account per person</h3>' +
+  '<p>Your LINE account is linked to your name. A new phone with the same LINE account works without registering again. If you change to a new LINE account, contact the admin.</p>' +
+  '<h3>If it does not work</h3><p>Sign the paper sheet and write your time. The admin enters it later and sends you a link for the evaluation.</p>';
+function helpLink() { return '<button id="help" class="link">How check-in and check-out work</button><div id="guide" hidden>' + GUIDE + '</div>'; }
+function wireHelp() { $('help').onclick = () => { $('guide').hidden = !$('guide').hidden; }; }
+
+// ── Registration ──
+function registerView() {
+  show('<div class="sec"><h2>Register</h2>' +
+    '<p>First time only. This links your LINE account to your name on the class list.</p>' +
+    '<label for="email">Chula student email</label>' +
+    '<input id="email" type="email" autocomplete="email" autocapitalize="none" placeholder="you@student.chula.ac.th">' +
+    '<button id="send" class="btn">Email me a code</button>' +
+    '<button id="have" class="btn line">I have a code from the admin</button><p id="err" class="muted" role="alert"></p></div>' +
+    '<p class="muted">We keep your university email, a code that stands for your LINE account, and your attendance. We do not see your LINE name, photo or chats. ' +
+    'Your location is checked but not saved. Evaluations are saved without your name.</p>');
+  const email = () => { const v = $('email').value.trim(); if (!v) { $('err').textContent = 'Enter your email.'; $('email').focus(); } return v; };
+  $('have').onclick = () => { const v = email(); if (v) codeView(v, 0); };
+  $('send').onclick = async () => {
+    const v = email();
+    if (!v) return;
+    const btn = $('send'); btn.disabled = true; $('err').textContent = 'Sending…';
+    try {
+      const r = await call('requestCode', v);
+      if (!r.ok) { $('err').textContent = r.msg; btn.disabled = false; return; }
+      codeView(v, r.minutes);
+    } catch (e) { $('err').textContent = NET + ' Try again. (' + e.message + ')'; btn.disabled = false; }
+  };
+}
+
+function codeView(email, minutes) {
+  show('<h2>Enter the code</h2>' +
+    '<p>' + (minutes ? 'We sent a 6-digit code to <b>' + esc(email) + '</b>. It expires in ' + esc(minutes) + ' minutes. Check your spam folder too. You can leave LINE to read your email, then come back to this page.'
+                     : 'Type the 6-digit code the admin gave you for <b>' + esc(email) + '</b>.') + '</p>' +
+    '<label for="code">6-digit code</label>' +
+    '<input id="code" class="code" type="tel" inputmode="numeric" maxlength="6" autocomplete="one-time-code">' +
+    '<button id="verify" class="btn">Register</button><button id="back" class="btn line">Back</button>' +
+    '<p id="err" class="muted" role="alert"></p>');
+  $('back').onclick = registerView;
+  $('verify').onclick = async () => {
+    $('verify').disabled = true; $('err').textContent = 'Checking…';
+    try {
+      const r = await call('verifyCode', email, $('code').value);
+      if (!r.ok) { $('err').textContent = r.msg; $('verify').disabled = false; return; }
+      putName(r.name);
+      show('<div class="note ok"><b>Registered as ' + esc(r.name) + '.</b></div>' +
+        (MODE === 'in' ? '<div class="note warn"><b>You are not checked in yet.</b> Read this, then tap the button below.</div>' : '') +
+        '<div class="sec">' + GUIDE + '</div>' +
+        (MODE ? '<button id="next" class="btn">Continue to ' + { in: 'check-in', out: 'check-out', eval: 'the evaluation' }[MODE] + '</button>' : ''));
+      if ($('next')) $('next').onclick = route;
+    } catch (e) { $('err').textContent = NET + ' Try again. (' + e.message + ')'; $('verify').disabled = false; }
+  };
+}
+
+// ── Check-in ──
+function checkInView() {
+  show(who() + today() + '<h2>Are you in the class now?</h2>' +
+    '<p class="muted">Your phone may ask to share your location. Tap Allow.</p>' +
+    '<button id="go" class="btn big">Check in</button>' + helpLink());
+  wireHelp();
+  $('go').onclick = () => doCheckIn(false);
+}
+
+async function doCheckIn(again) {
+  const retry = () => doCheckIn(again);
+  spinner('Getting your location…');
+  const pos = await locate();
+  spinner('Checking in…');
+  try {
+    const r = await call('checkIn', pos, again);
+    if (!r.ok) return handleFail(r, retry, pos.err);
+    putName(r.name);
+    if (r.already) {
+      show(who() + today() + '<div class="note ok"><b>You are already checked in since ' + esc(r.time) + '.</b></div>' +
+        '<h3>Leaving the class?</h3><p>Scan the <b>check-out</b> QR code, not this one.</p>' +
+        (r.canRepeat ? '<h3>Starting a different class?</h3><p>If you forgot to check out of the ' + esc(r.time) + ' class, it will not be counted. Tell the admin.</p>' +
+          '<button id="again" class="btn line">Check in to a new class</button>' : ''));
+      if ($('again')) $('again').onclick = () => doCheckIn(true);
+      return;
+    }
+    show(who() + today() + '<div class="note ok"><b>Checked in</b><div class="time">' + esc(r.time) + '</div></div>' +
+      '<p><b>Before you leave:</b> scan the <b>check-out</b> QR code on the table and fill in the evaluation. Check-out opens at ' + esc(r.opensAt) + '.</p>' +
+      '<p class="muted">You can close this page.</p>');
+  } catch (e) { netProblem(e, retry, true); }
+}
+
+// ── Check-out ──
+async function doCheckOut() {
+  spinner('Getting your location…');
+  const pos = await locate();
+  spinner('Loading…');
+  try {
+    const r = await call('prepareCheckOut', pos);
+    if (!r.ok) return handleFail(r, doCheckOut, pos.err);
+    putName(r.name);
+    if (r.status === 'pending') return pendingView();
+    if (r.status === 'wait') {
+      return show(who() + today() + '<div class="note warn"><b>Too early to check out</b><div class="time">' + esc(r.opensAt) + '</div>Check-out opens in ' + r.waitMin + ' min.</div>' +
+        '<p>You checked in at ' + esc(r.checkIn) + '. Scan the check-out QR code again when you leave.</p>' +
+        '<p class="muted">Arrived late and the class ends before then? Tell the admin, who can check you out.</p>');
+    }
+    evalForm(r, pos);
+  } catch (e) { netProblem(e, doCheckOut, true); }
+}
+
+function questionsHtml(questions) {
+  return questions.map((q, i) => '<div class="q" id="q' + i + '"><p>' + (i + 1) + '. ' + esc(q) + '</p><div class="scale">' +
+    [1, 2, 3, 4, 5].map(n => '<button type="button" class="chip" aria-pressed="false" aria-label="' + n + ' of 5" data-q="' + i + '" data-v="' + n + '">' + n + '</button>').join('') +
+    '</div><div class="ends"><span>1 = poor</span><span>5 = excellent</span></div></div>').join('');
+}
+function press(el) { el.parentNode.querySelectorAll('[aria-pressed]').forEach(x => x.setAttribute('aria-pressed', x === el)); }
+function wireQuestions(answers) {
+  document.querySelectorAll('.scale button').forEach(el => el.onclick = () => {
+    const i = Number(el.dataset.q);
+    answers[i] = Number(el.dataset.v); press(el);
+    $('q' + i).classList.remove('missing');
+  });
+}
+function firstMissing(ids) {
+  ids.forEach(id => $(id).classList.add('missing'));
+  if (!ids.length) return false;
+  $('err').textContent = 'Please complete the highlighted items.';
+  $(ids[0]).scrollIntoView({ behavior: 'smooth', block: 'center' });
+  return true;
+}
+const unanswered = (answers) => answers.map((a, i) => a == null ? 'q' + i : '').filter(Boolean);
+
+function evalForm(d, pos) {
+  const state = { teacher: null, session: null, answers: new Array(d.questions.length).fill(null) };
+  const subId = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12); // lets the server ignore a repeat of this form
+  const intro = d.status === 'nocheckin' && d.manual
+    ? '<div class="note ok">The admin has already recorded your attendance today. This form only saves your evaluation.</div>'
+    : d.status === 'nocheckin'
+    ? '<div class="note warn"><b>No check-in found today.</b> Your evaluation will be saved, but this class will not count for attendance.</div>'
+    : '<div class="note">Checked in at <b>' + esc(d.checkIn) + '</b>. Complete the evaluation now to check out.</div>';
+
+  show(who() + today() + intro + '<h2>Teaching evaluation</h2>' +
+    '<p class="muted"><b>Your answers are anonymous.</b> They are saved without your name or the time. Teachers never see who answered.</p>' +
+    '<div id="tBlock"><label for="tSearch">Teacher</label>' +
+    '<input id="tSearch" type="search" placeholder="Search name"><div class="teachers" id="tList"></div></div>' +
+    '<div id="sBlock"><div class="lbl">Type of class</div><div class="chips" id="seg">' +
+    d.sessionTypes.map(s => '<button type="button" class="chip" aria-pressed="false" data-v="' + esc(s) + '">' + esc(s) + '</button>').join('') + '</div></div>' +
+    questionsHtml(d.questions) +
+    '<button id="submit" class="btn big" style="margin-top:24px">Submit and check out</button><p id="err" class="muted" role="alert"></p>');
+
+  const renderTeachers = () => {
+    const f = $('tSearch').value.trim().toLowerCase();
+    const list = d.teachers.filter(t => !f || t.name.toLowerCase().includes(f));
+    const top = $('tList').scrollTop;
+    $('tList').innerHTML = list.length ? list.map(t =>
+      '<button type="button" class="t" aria-pressed="' + (state.teacher === t.name) + '" data-n="' + esc(t.name) + '">' +
+      (t.photo ? '<img src="' + esc(t.photo) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement(\'span\'),{className:\'ph\'}))">' : '<span class="ph"></span>') +
+      '<span>' + esc(t.name) + '</span></button>').join('')
+      : '<p class="muted" style="padding:10px;margin:0">No match</p>';
+    $('tList').scrollTop = top;
+    $('tList').querySelectorAll('.t').forEach(el => el.onclick = () => {
+      state.teacher = el.dataset.n; $('tBlock').classList.remove('missing'); renderTeachers();
+    });
+  };
+  $('tSearch').oninput = renderTeachers;
+  renderTeachers();
+  $('seg').querySelectorAll('button').forEach(el => el.onclick = () => { state.session = el.dataset.v; press(el); $('sBlock').classList.remove('missing'); });
+  wireQuestions(state.answers);
+
+  $('submit').onclick = async () => {
+    if (firstMissing([!state.teacher && 'tBlock', !state.session && 'sBlock'].filter(Boolean).concat(unanswered(state.answers)))) return;
+    $('submit').disabled = true; $('err').textContent = 'Saving… Keep this page open.';
+    try {
+      const r = await call('submitCheckOut', pos, { id: subId, teacher: state.teacher, session: state.session, answers: state.answers });
+      if (!r.ok) {
+        if (r.msg === 'NOTREG') return handleFail(r);
+        $('err').textContent = r.msg; $('submit').disabled = false; return;
+      }
+      show(who() + today() + '<div class="note ' + (r.counted ? 'ok' : 'warn') + '"><b>' + (r.counted ? 'Checked out' : 'Evaluation saved') + '</b>' +
+        (r.counted ? '<div class="time">' + esc(r.time) + '</div>' : '<br>') + esc(r.msg) + '</div><p>Thank you. You can close this page.</p>');
+    } catch (e) { $('err').textContent = NET + ' Tap Submit again. (' + e.message + ')'; $('submit').disabled = false; }
+  };
+}
+
+// ── Evaluations owed after a manual entry (link sent by the admin, or found at check-out) ──
+async function pendingView(saved) {
+  spinner('Loading…');
+  let r;
+  try { r = await call('evalList'); } catch (e) { return netProblem(e, () => pendingView(saved)); }
+  if (!r.ok) return handleFail(r, () => pendingView(saved));
+  putName(r.name);
+  const done = saved ? '<div class="note ok"><b>Evaluation saved. Thank you.</b></div>' : '';
+  if (!r.items.length) return show(who() + (done || '<div class="note ok"><b>You have no evaluations to complete.</b></div>') + '<p>You can close this page.</p>');
+  const it = r.items[0], answers = new Array(r.questions.length).fill(null);
+  show(who() + done + dayBar(it.date) + '<h2>' + esc(it.teacher) + '</h2><p>' + esc(it.session) + '</p>' +
+    '<p class="muted">Your attendance is already recorded. ' + (r.items.length > 1 ? r.items.length + ' evaluations left. ' : '') + '<b>Your answers are anonymous:</b> saved without your name.</p>' +
+    questionsHtml(r.questions) +
+    '<button id="submit" class="btn big" style="margin-top:24px">Submit evaluation</button><p id="err" class="muted" role="alert"></p>');
+  wireQuestions(answers);
+  $('submit').onclick = async () => {
+    if (firstMissing(unanswered(answers))) return;
+    $('submit').disabled = true; $('err').textContent = 'Saving… Keep this page open.';
+    try {
+      const x = await call('submitPending', it.id, answers);
+      if (!x.ok) { $('err').textContent = x.msg; $('submit').disabled = false; return; }
+      pendingView(true);
+    } catch (e) { $('err').textContent = NET + ' Tap Submit again. (' + e.message + ')'; $('submit').disabled = false; }
+  };
+}
+
+// ── Start ──
+function route() {
+  if (MODE === 'in') return checkInView();
+  if (MODE === 'out') return doCheckOut();
+  if (MODE === 'eval') return pendingView();
+  show(who() + '<div class="note ok"><b>You are registered.</b></div>' + GUIDE);
+}
+async function start() {
+  spinner('Loading…');
+  if (!getName() || !MODE) { // first time on this phone: is this LINE account registered?
+    try {
+      const r = await call('status');
+      if (!r.ok) return handleFail(r, start);
+      if (!r.registered) { putName(''); return registerView(); }
+      putName(r.name);
+    } catch (e) { return netProblem(e, start, true); }
+  }
+  route();
+}
+(async () => {
+  if (!await startLine()) return;
+  const a = new URLSearchParams(location.search).get('a'); // read after LINE has started
+  MODE = ['in', 'out', 'eval'].includes(a) ? a : '';
+  $('title').textContent = { in: 'Check-in', out: 'Check-out', eval: 'Evaluation' }[MODE] || 'OB-GYN Undergrad';
+  start();
+})();
+</script>
+</body>
+</html>
