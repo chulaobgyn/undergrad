@@ -170,8 +170,34 @@ async function doCheckOut() {
         '<p>You checked in at ' + esc(r.checkIn) + '. Scan the check-out QR code again when you leave.</p>' +
         '<p class="muted">Arrived late and the class ends before then? Tell the admin, who can check you out.</p>');
     }
-    evalForm(r, pos);
+    r.selfStudy ? selfStudyView(r, pos) : evalForm(r, pos);
   } catch (e) { netProblem(e, doCheckOut, true); }
+}
+
+// Self-study in the schedule: check out without an evaluation
+function selfStudyView(d, pos) {
+  const subId = newId();
+  show(who() + today() + '<h2>Self-study</h2>' +
+    (d.status === 'ready' ? '<p>Checked in at <b>' + esc(d.checkIn) + '</b>. Self-study has no evaluation.</p><button id="go" class="btn big">Check out</button>'
+      : d.manual ? '<div class="note ok">The admin has already recorded your attendance today. Self-study has no evaluation.</div>'
+      : '<div class="note warn"><b>No check-in found today.</b> This class will not count for attendance. If this is wrong, tell the admin.</div>') +
+    '<p id="err" class="muted" role="alert"></p><h3>Was a teacher there?</h3><button id="taught" class="btn line">Evaluate the teacher</button>');
+  $('taught').onclick = () => { evalForm(d, pos); window.scrollTo(0, 0); };
+  if ($('go')) $('go').onclick = async () => {
+    $('go').disabled = $('taught').disabled = true; $('err').textContent = 'Saving… Keep this page open.';
+    try {
+      const r = await call('submitCheckOut', pos, { id: subId, selfStudy: true });
+      if (r.ok) return doneView(r);
+      if (r.msg === 'NOTREG') return handleFail(r);
+      $('err').textContent = r.msg;
+    } catch (e) { $('err').textContent = NET + ' Tap Check out again. (' + e.message + ')'; }
+    $('go').disabled = $('taught').disabled = false;
+  };
+}
+const newId = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12); // lets the server ignore a repeat of this form
+function doneView(r) {
+  show(who() + today() + '<div class="note ' + (r.counted ? 'ok' : 'warn') + '"><b>' + (r.counted ? 'Checked out' : 'Evaluation saved') + '</b>' +
+    (r.counted ? '<div class="time">' + esc(r.time) + '</div>' : '<br>') + esc(r.msg) + '</div><p>Thank you. You can close this page.</p>');
 }
 
 function questionsHtml(questions) {
@@ -198,7 +224,7 @@ const unanswered = (answers) => answers.map((a, i) => a == null ? 'q' + i : '').
 
 function evalForm(d, pos) {
   const state = { teacher: null, session: null, answers: new Array(d.questions.length).fill(null) };
-  const subId = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12); // lets the server ignore a repeat of this form
+  const subId = newId();
   const intro = d.status === 'nocheckin' && d.manual
     ? '<div class="note ok">The admin has already recorded your attendance today. This form only saves your evaluation.</div>'
     : d.status === 'nocheckin'
@@ -206,8 +232,8 @@ function evalForm(d, pos) {
     : '<div class="note">Checked in at <b>' + esc(d.checkIn) + '</b>. Complete the evaluation now to check out.</div>';
 
   show(who() + today() + intro + '<h2>Teaching evaluation</h2>' +
-    '<p class="muted"><b>Your answers are anonymous.</b> They are saved without your name or the time. Teachers never see who answered.</p>' +
-    '<div id="tBlock"><label for="tSearch">Teacher</label>' +
+    '<p class="muted">Evaluations are saved without your name or email, but with the class and its scheduled time. Teachers get average scores. In a very small group, this could be one student\'s score.</p>' +
+    '<div id="tBlock"><label for="tSearch">Teacher</label><p class="muted">More than one teacher? Choose any one. Your score counts for all of them.</p>' +
     '<input id="tSearch" type="search" placeholder="Search name"><div class="teachers" id="tList"></div></div>' +
     '<div id="sBlock"><div class="lbl">Type of class</div><div class="chips" id="seg">' +
     d.sessionTypes.map(s => '<button type="button" class="chip" aria-pressed="false" data-v="' + esc(s) + '">' + esc(s) + '</button>').join('') + '</div></div>' +
@@ -242,8 +268,7 @@ function evalForm(d, pos) {
         if (r.msg === 'NOTREG') return handleFail(r);
         $('err').textContent = r.msg; $('submit').disabled = false; return;
       }
-      show(who() + today() + '<div class="note ' + (r.counted ? 'ok' : 'warn') + '"><b>' + (r.counted ? 'Checked out' : 'Evaluation saved') + '</b>' +
-        (r.counted ? '<div class="time">' + esc(r.time) + '</div>' : '<br>') + esc(r.msg) + '</div><p>Thank you. You can close this page.</p>');
+      doneView(r);
     } catch (e) { $('err').textContent = NET + ' Tap Submit again. (' + e.message + ')'; $('submit').disabled = false; }
   };
 }
@@ -258,8 +283,8 @@ async function pendingView(saved) {
   const done = saved ? '<div class="note ok"><b>Evaluation saved. Thank you.</b></div>' : '';
   if (!r.items.length) return show(who() + (done || '<div class="note ok"><b>You have no evaluations to complete.</b></div>') + '<p>You can close this page.</p>');
   const it = r.items[0], answers = new Array(r.questions.length).fill(null);
-  show(who() + done + dayBar(it.date) + '<h2>' + esc(it.teacher) + '</h2><p>' + esc(it.session) + '</p>' +
-    '<p class="muted">Your attendance is already recorded. ' + (r.items.length > 1 ? r.items.length + ' evaluations left. ' : '') + '<b>Your answers are anonymous:</b> saved without your name.</p>' +
+  show(who() + done + dayBar(it.date) + '<h2>' + esc(it.teacher) + '</h2><p>' + esc([it.session, it.time, it.topic].filter(Boolean).join(' · ')) + '</p>' +
+    '<p class="muted">Your attendance is already recorded. ' + (r.items.length > 1 ? r.items.length + ' evaluations left. ' : '') + 'Evaluations are saved without your name or email, but with the class and its scheduled time. Teachers get average scores. In a very small group, this could be one student\'s score.</p>' +
     questionsHtml(r.questions) +
     '<button id="submit" class="btn big" style="margin-top:24px">Submit evaluation</button><p id="err" class="muted" role="alert"></p>');
   wireQuestions(answers);
