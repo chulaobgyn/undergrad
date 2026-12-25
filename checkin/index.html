@@ -71,7 +71,8 @@ const GUIDE =
   '<p>Scan the code every time. Do not save the link.</p>' +
   '<h3>One LINE account per person</h3>' +
   '<p>Your LINE account is linked to your name. A new phone with the same LINE account works without registering again. If you change to a new LINE account, contact the admin.</p>' +
-  '<h3>If it does not work</h3><p>Sign the paper sheet and write your time. The admin enters it later and sends you a link for the evaluation.</p>';
+  '<h3>If it does not work</h3><p>Sign the paper sheet and write your time. The admin enters it later and sends you a link for the evaluation.</p>' +
+  '<p><a href="../privacy/" style="color:var(--accent)">Privacy notice</a></p>';
 function helpLink() { return '<button id="help" class="link">How check-in and check-out work</button><div id="guide" hidden>' + GUIDE + '</div>'; }
 function wireHelp() { $('help').onclick = () => { $('guide').hidden = !$('guide').hidden; }; }
 
@@ -83,8 +84,7 @@ function registerView() {
     '<input id="email" type="email" autocomplete="email" autocapitalize="none" placeholder="you@student.chula.ac.th">' +
     '<button id="send" class="btn">Email me a code</button>' +
     '<button id="have" class="btn line">I have a code from the admin</button><p id="err" class="muted" role="alert"></p></div>' +
-    '<p class="muted">We keep your university email, a code that stands for your LINE account, and your attendance. We do not see your LINE name, photo or chats. ' +
-    'Your location is checked but not saved. Evaluations are saved without your name.</p>');
+    '<p class="muted">Your exact location is checked but not saved. Evaluations are saved without your name. <a href="../privacy/" style="color:var(--accent)">Privacy notice</a></p>');
   const email = () => { const v = $('email').value.trim(); if (!v) { $('err').textContent = 'Enter your email.'; $('email').focus(); } return v; };
   $('have').onclick = () => { const v = email(); if (v) codeView(v, 0); };
   $('send').onclick = async () => {
