@@ -26,6 +26,7 @@ const putName = (v) => { try { v ? localStorage.setItem(NAME, v) : localStorage.
 
 const PAPER = 'Still not working? Sign the paper sheet with your time. The admin will enter it later.';
 const NET = 'No connection to the system.';
+const EVAL_NOTE = 'Evaluations are saved without your name or email, but with the class and its scheduled time. Teachers get average scores. In a very small group, this could be one student\'s score.';
 function problem(text, retry, paper, detail) {
   show('<div class="note err"><b>' + esc(text) + '</b></div>' + (paper ? '<p>' + PAPER + '</p>' : '') +
        (retry ? '<button id="retry" class="btn">Try again</button>' : '') + (detail ? '<p class="muted" style="margin-top:14px">' + esc(detail) + '</p>' : ''));
@@ -232,7 +233,7 @@ function evalForm(d, pos) {
     : '<div class="note">Checked in at <b>' + esc(d.checkIn) + '</b>. Complete the evaluation now to check out.</div>';
 
   show(who() + today() + intro + '<h2>Teaching evaluation</h2>' +
-    '<p class="muted">Evaluations are saved without your name or email, but with the class and its scheduled time. Teachers get average scores. In a very small group, this could be one student\'s score.</p>' +
+    '<p class="muted">' + EVAL_NOTE + '</p>' +
     '<div id="tBlock"><label for="tSearch">Teacher</label><p class="muted">More than one teacher? Choose any one. Your score counts for all of them.</p>' +
     '<input id="tSearch" type="search" placeholder="Search name"><div class="teachers" id="tList"></div></div>' +
     '<div id="sBlock"><div class="lbl">Type of class</div><div class="chips" id="seg">' +
@@ -284,7 +285,7 @@ async function pendingView(saved) {
   if (!r.items.length) return show(who() + (done || '<div class="note ok"><b>You have no evaluations to complete.</b></div>') + '<p>You can close this page.</p>');
   const it = r.items[0], answers = new Array(r.questions.length).fill(null);
   show(who() + done + dayBar(it.date) + '<h2>' + esc(it.teacher) + '</h2><p>' + esc([it.session, it.time, it.topic].filter(Boolean).join(' · ')) + '</p>' +
-    '<p class="muted">Your attendance is already recorded. ' + (r.items.length > 1 ? r.items.length + ' evaluations left. ' : '') + 'Evaluations are saved without your name or email, but with the class and its scheduled time. Teachers get average scores. In a very small group, this could be one student\'s score.</p>' +
+    '<p class="muted">Your attendance is already recorded. ' + (r.items.length > 1 ? r.items.length + ' evaluations left. ' : '') + EVAL_NOTE + '</p>' +
     questionsHtml(r.questions) +
     '<button id="submit" class="btn big" style="margin-top:24px">Submit evaluation</button><p id="err" class="muted" role="alert"></p>');
   wireQuestions(answers);
@@ -293,6 +294,7 @@ async function pendingView(saved) {
     $('submit').disabled = true; $('err').textContent = 'Saving… Keep this page open.';
     try {
       const x = await call('submitPending', it.id, answers);
+      if (x.msg === 'NOTREG') return handleFail(x);
       if (!x.ok) { $('err').textContent = x.msg; $('submit').disabled = false; return; }
       pendingView(true);
     } catch (e) { $('err').textContent = NET + ' Tap Submit again. (' + e.message + ')'; $('submit').disabled = false; }
